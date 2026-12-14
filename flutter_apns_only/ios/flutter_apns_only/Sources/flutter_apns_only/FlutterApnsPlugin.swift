@@ -1,5 +1,10 @@
 import Flutter
 import UserNotifications
+// Swift Package Manager builds the Objective-C helpers as a separate target (one language per
+// target); CocoaPods compiles everything into one module, where this import does not exist.
+#if canImport(flutter_apns_only_objc)
+import flutter_apns_only_objc
+#endif
 
 func getFlutterError(_ error: Error) -> FlutterError {
     let e = error as NSError
