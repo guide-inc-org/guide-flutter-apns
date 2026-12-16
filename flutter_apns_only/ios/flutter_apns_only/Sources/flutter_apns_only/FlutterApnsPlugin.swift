@@ -25,6 +25,8 @@ func getFlutterError(_ error: Error) -> FlutterError {
     
     let channel: FlutterMethodChannel
     var launchNotification: [String: Any]?
+    // Dart has called configure, so its handlers for onLaunch and onResume are set
+    var configured = false
     var resumingFromBackground = false
     
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -38,11 +40,11 @@ func getFlutterError(_ error: Error) -> FlutterError {
             )
             UIApplication.shared.registerForRemoteNotifications()
 
+            configured = true
             // check for onLaunch notification *after* configure has been ran
             if let launchNotification = launchNotification {
                 channel.invokeMethod("onLaunch", arguments: launchNotification)
                 self.launchNotification = nil
-                return
             }
             result(nil)
         case "getAuthorizationStatus":
@@ -157,7 +159,10 @@ func getFlutterError(_ error: Error) -> FlutterError {
                     "provisional": granted && provisionalRequested
                 ]
                 
-                self.channel.invokeMethod("onIosSettingsRegistered", arguments: map)
+                // The settings callback runs on a background queue; a platform channel message from there may be lost
+                DispatchQueue.main.async {
+                    self.channel.invokeMethod("onIosSettingsRegistered", arguments: map)
+                }
             }
             
             result(granted)
@@ -232,8 +237,13 @@ func getFlutterError(_ error: Error) -> FlutterError {
         userInfo["actionIdentifier"] = response.actionIdentifier
         let dict = FlutterApnsSerialization.remoteMessageUserInfo(toDict: userInfo)
         
-        if launchNotification != nil {
+        // A notification that started the app: with the UIScene lifecycle it comes here, not in the launch options of
+        // application(_:didFinishLaunchingWithOptions:), and before Dart has called configure, so an onResume sent now
+        // has no handler and is lost (the app then showed its first page instead of the notification's). Keep it and
+        // send it as onLaunch from configure
+        if launchNotification != nil || !configured {
             launchNotification = dict
+            completionHandler()
             return
         }
 
